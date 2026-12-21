@@ -72,7 +72,10 @@ function ScoreRing({ score, risk }: { score: number; risk: string }) {
 export default function App() {
   const [ready, setReady] = useState(false);
   const [forge, setForge] = useState(false);
-  const [page, setPage] = useState<Page>("dashboard");
+  const [page, setPage] = useState<Page>(() => {
+    const h = typeof window !== "undefined" ? window.location.hash.replace("#", "") : "";
+    return (PAGES.some((p) => p.id === h) ? h : "dashboard") as Page;
+  });
   const [mode, setMode] = useState<Mode>("connected");
   const [projects, setProjects] = useState<ProjectRef[]>([]);
   const [projectKey, setProjectKey] = useState<string>("");

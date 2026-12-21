@@ -82,7 +82,9 @@ export function extractRequirements(bodyText: string): ExtractedRequirement[] {
     const key = line.toLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);
-    out.push({ requirementId: idMatch ? idMatch[1].toUpperCase().replace(/[_ ]/g, "-") : null, text: line });
+    const requirementId = idMatch ? idMatch[1].toUpperCase().replace(/[_ ]/g, "-") : null;
+    const text = requirementId ? line.replace(idMatch![0], "").replace(/^\s*[:\-–]\s*/, "").trim() || line : line;
+    out.push({ requirementId, text });
   }
   return out.slice(0, 60);
 }
