@@ -1,15 +1,14 @@
 {
-  "name": "releaseiq",
-  "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
+  "name": "releaseiq-frontend",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "typecheck": "tsc --noEmit",
+    "preview": "vite preview"
   },
-  "keywords": [],
-  "author": "",
-  "license": "ISC",
-  "type": "commonjs",
   "dependencies": {
     "@forge/bridge": "^7.5.1",
     "react": "^19.3.1",

@@ -91,7 +91,7 @@ export type DecisionStatus = "resolved" | "unresolved" | "unknown";
 
 export function decisionStatusFromText(title: string, body: string): { status: DecisionStatus; detail: string } {
   const text = `${title}\n${body}`;
-  const statusLine = text.match(/\b(?:decision\s+)?status\s*[:\-]\s*([a-z \-]+)/i);
+  const statusLine = text.match(/\b(?:decision\s+)?status\s*[:-]\s*([a-z -]+)/i);
   if (statusLine) {
     const v = statusLine[1].trim().toLowerCase();
     if (/^(open|pending|proposed|unresolved|tbd|to be decided|in review|draft|deferred)/.test(v))
@@ -101,7 +101,7 @@ export function decisionStatusFromText(title: string, body: string): { status: D
   }
   if (/\b(tbd|to be decided|decision pending|pending decision|not yet decided|awaiting decision|undecided|open question)\b/i.test(text))
     return { status: "unresolved", detail: "The page contains pending-decision wording (e.g. TBD / decision pending)." };
-  if (/\b(decision|decided)\s*[:\-]\s*\S/i.test(body) || /\bwe (?:have )?decided\b/i.test(body))
+  if (/\b(decision|decided)\s*[:-]\s*\S/i.test(body) || /\bwe (?:have )?decided\b/i.test(body))
     return { status: "resolved", detail: "The page records a decision statement." };
   return { status: "unknown", detail: "No decision status could be read from the page." };
 }

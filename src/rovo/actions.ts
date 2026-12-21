@@ -25,7 +25,7 @@ async function run(p: Payload, context: unknown): Promise<InvestigationResult | 
   if (!/^[A-Z][A-Z0-9_]{0,49}$/.test(projectKey)) return "The project key " + projectKey + " is not valid.";
   const releaseName = input(p, "releaseName");
   const snapAll = await loadSnapshot("connected", projectKey, "__all__");
-  let releaseId: string | null = "__all__";
+  let releaseId: string | null;
   if (releaseName) {
     const v = snapAll.versions.find((x) => x.name.toLowerCase() === releaseName.toLowerCase());
     if (!v) return 'Release "' + releaseName + '" was not found in ' + projectKey + ". Available releases: " + (snapAll.versions.map((x) => x.name).join(", ") || "none");

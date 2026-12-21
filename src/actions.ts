@@ -139,7 +139,7 @@ export async function previewAction(req: ActionRequest): Promise<ActionPreview> 
   if (req.type === "create_blocker" || req.type === "create_follow_up" || req.type === "generate_checklist") {
     const summary =
       req.type === "generate_checklist" ? (await checklist(req)).summary : req.type === "create_blocker" ? "Blocker: " + req.summary : (req.summary as string);
-    let dup: { key: string } | null = null;
+    let dup: { key: string } | null;
     if (req.mode === "connected") dup = await findBySummary(req.projectKey, summary);
     else {
       const recs = await demoRecords(req.projectKey);
@@ -164,7 +164,7 @@ export async function previewAction(req: ActionRequest): Promise<ActionPreview> 
   }
 
   const key = req.issueKey as string;
-  let issue = null;
+  let issue;
   if (req.mode === "connected") issue = await getIssue(key, await getSiteUrl());
   else issue = DEMO_PROJECTS.flatMap((p) => demoSnapshot(p.key, "__all__").issues).find((i) => i.key === key) ?? null;
   if (!issue) throw new ActionInputError("issue_not_found", key + " was not found in the demo dataset.");

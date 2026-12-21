@@ -8,7 +8,23 @@
     "build": "tsc -p tsconfig.json --noEmit && npm --prefix static/releaseiq run build",
     "typecheck": "tsc -p tsconfig.json --noEmit && npm --prefix static/releaseiq run typecheck",
     "test": "vitest run",
-    "lint": "eslint src tests"
+    "lint": "eslint src tests static/releaseiq/src eslint.config.js"
   },
-  "engines": { "node": ">=22" }
+  "engines": {
+    "node": ">=22"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^26.6.12",
+    "eslint": "^10.17.0",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.76.0",
+    "vitest": "^5.1.2"
+  },
+  "type": "module",
+  "dependencies": {
+    "@forge/api": "^8.6.1",
+    "@forge/kvs": "^2.1.5",
+    "@forge/resolver": "^2.0.2"
+  }
 }

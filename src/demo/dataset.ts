@@ -185,7 +185,7 @@ export function demoSnapshot(projectKey: string, releaseId: string | null, now: 
   const project = DEMO_PROJECTS.find((p) => p.key === projectKey) ?? DEMO_PROJECTS[0];
   const versions = VERSIONS[project.key] ?? [];
   const release = releaseId === "__all__" ? null : (versions.find((v) => v.id === releaseId) ?? versions.find((v) => !v.released) ?? null);
-  let issues: ReleaseIssue[] = [];
+  let issues: ReleaseIssue[];
   if (project.key === "PAY") issues = release && release.name !== "Checkout 4.2" ? payIssues(now).slice(0, 6).map((i) => ({ ...i, statusName: "Done", statusCategory: "done" as const, links: [] })) : payIssues(now);
   else issues = mobileIssues(now);
   const docs = project.key === "PAY" && (!release || release.name === "Checkout 4.2") ? payDocs() : [];
