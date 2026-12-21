@@ -43,11 +43,18 @@ function SeverityBadge({ s }: { s: Severity | string }) {
 
 function Logo() {
   return (
-    <svg viewBox="0 0 64 64" width="34" height="34" aria-hidden="true">
-      <rect width="64" height="64" rx="14" fill="#10294d" stroke="#1f3d68" />
-      <path d="M14 44 L26 30 L34 37 L50 18" fill="none" stroke="#5EEAD4" strokeWidth="5" strokeLinecap="round" strokeLinejoin="round" />
-      <circle cx="50" cy="18" r="5" fill="#F5B942" />
-      <path d="M14 52 H50" stroke="#8FA3BF" strokeWidth="3" strokeLinecap="round" />
+    <svg viewBox="0 0 64 64" width="36" height="36" aria-hidden="true">
+      <defs>
+        <linearGradient id="riq-logo-bg" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stopColor="#365CF5" />
+          <stop offset="1" stopColor="#8057E8" />
+        </linearGradient>
+      </defs>
+      <rect width="64" height="64" rx="16" fill="url(#riq-logo-bg)" />
+      <path d="M15 50 H49" stroke="#FFFFFF" strokeOpacity="0.45" strokeWidth="3" strokeLinecap="round" />
+      <path d="M15 43 L27 30 L35 37 L49 19" fill="none" stroke="#FFFFFF" strokeWidth="5" strokeLinecap="round" strokeLinejoin="round" />
+      <circle cx="49" cy="19" r="5.5" fill="#FFFFFF" />
+      <circle cx="49" cy="19" r="2.5" fill="#38BDF8" />
     </svg>
   );
 }
@@ -221,7 +228,7 @@ export default function App() {
           </div>
           <p className="muted small">{mode === "demo" ? "Simulated sample project. Nothing is read from or written to your Jira." : "Reads your Jira and Confluence as you, with your permissions."}</p>
         </div>
-        <button className="btn ghost full" onClick={() => askRovo("Are we ready to ship " + (releaseName ?? "this release") + " in project " + projectKey + "?")}>
+        <button className="btn ai full" onClick={() => askRovo("Are we ready to ship " + (releaseName ?? "this release") + " in project " + projectKey + "?")}>
           Ask Release Investigator
         </button>
       </aside>
