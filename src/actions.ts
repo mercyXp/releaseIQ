@@ -1,0 +1,308 @@
+// Action Center. Every write is previewed first, requires confirmed=true, checks for duplicates,
+// and reports API failures without pretending success. Demo mode never writes to Jira.
+import { route } from "@forge/api";
+import type { ActionPreview, ActionRequest, ActionResult, ActionType } from "./core/types";
+import { describeFailure, getIssue, getSiteUrl, jira, listVersions } from "./atlassian/client";
+import { escapeJql } from "./core/text";
+import { demoSnapshot, DEMO_PROJECTS, DEMO_USERS } from "./demo/dataset";
+import { investigate } from "./core/investigate";
+import { kvGet, kvSet, safeKey } from "./store";
+
+export const ACTION_TYPES: ActionType[] = ["create_blocker", "assign_issue", "update_priority", "create_follow_up", "generate_checklist", "link_documentation"];
+export const PRIORITIES = ["Highest", "High", "Medium", "Low", "Lowest"];
+const ISSUE_KEY = /^[A-Z][A-Z0-9_]+-\d+$/;
+
+export class ActionInputError extends Error {
+  constructor(
+    public code: string,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+const str = (v: unknown, max = 255) => (typeof v === "string" ? v.trim().slice(0, max) : "");
+
+export function validateAction(raw: unknown): ActionRequest {
+  if (!raw || typeof raw !== "object") throw new ActionInputError("invalid_input", "Action request must be an object.");
+  const r = raw as Record<string, unknown>;
+  const type = r.type as ActionType;
+  if (!ACTION_TYPES.includes(type)) throw new ActionInputError("invalid_action", "Unknown action type.");
+  const mode = r.mode === "demo" ? "demo" : r.mode === "connected" ? "connected" : null;
+  if (!mode) throw new ActionInputError("invalid_mode", "mode must be 'connected' or 'demo'.");
+  const projectKey = str(r.projectKey, 50).toUpperCase();
+  if (!/^[A-Z][A-Z0-9_]{0,49}$/.test(projectKey)) throw new ActionInputError("invalid_project", "A valid project key is required.");
+  const req: ActionRequest = {
+    mode,
+    type,
+    projectKey,
+    releaseId: r.releaseId == null ? null : str(r.releaseId, 50),
+    issueKey: str(r.issueKey, 60).toUpperCase() || undefined,
+    summary: str(r.summary, 250) || undefined,
+    description: str(r.description, 4000) || undefined,
+    accountId: str(r.accountId, 128) || undefined,
+    priority: str(r.priority, 40) || undefined,
+    docUrl: str(r.docUrl, 1000) || undefined,
+    docTitle: str(r.docTitle, 250) || undefined,
+    confirmed: r.confirmed === true,
+    requestId: str(r.requestId, 80) || undefined,
+  };
+  const needsIssue: ActionType[] = ["assign_issue", "update_priority", "link_documentation"];
+  if (needsIssue.includes(type)) {
+    if (!req.issueKey || !ISSUE_KEY.test(req.issueKey)) throw new ActionInputError("invalid_issue", "A valid issue key (e.g. PAY-12) is required.");
+    if (!req.issueKey.startsWith(projectKey + "-")) throw new ActionInputError("issue_project_mismatch", req.issueKey + " is not in project " + projectKey + ".");
+  }
+  if (req.issueKey && !ISSUE_KEY.test(req.issueKey)) throw new ActionInputError("invalid_issue", "Issue key is not valid.");
+  if ((type === "create_blocker" || type === "create_follow_up") && (!req.summary || req.summary.length < 3))
+    throw new ActionInputError("invalid_summary", "A summary of at least 3 characters is required.");
+  if (type === "assign_issue" && !req.accountId) throw new ActionInputError("invalid_assignee", "Choose a person to assign.");
+  if (req.priority && !PRIORITIES.includes(req.priority))
+    throw new ActionInputError("invalid_priority", "Priority must be one of " + PRIORITIES.join(", ") + ".");
+  if (type === "update_priority" && !req.priority) throw new ActionInputError("invalid_priority", "Choose a priority.");
+  if (type === "link_documentation" && (!req.docUrl || !/^https:\/\/[^\s]+$/i.test(req.docUrl)))
+    throw new ActionInputError("invalid_url", "A documentation URL starting with https:// is required.");
+  return req;
+}
+
+function adf(text: string) {
+  return {
+    type: "doc",
+    version: 1,
+    content: text.split("\n").map((line) => ({ type: "paragraph", content: line ? [{ type: "text", text: line }] : [] })),
+  };
+}
+
+async function releaseName(req: ActionRequest): Promise<string | null> {
+  if (!req.releaseId || req.releaseId === "__all__") return null;
+  if (req.mode === "demo") return demoSnapshot(req.projectKey, req.releaseId).release?.name ?? null;
+  try {
+    const versions = await listVersions(req.projectKey);
+    return versions.find((v) => v.id === req.releaseId)?.name ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function checklist(req: ActionRequest): Promise<{ summary: string; body: string }> {
+  const { loadSnapshot } = await import("./snapshot");
+  const result = investigate(await loadSnapshot(req.mode, req.projectKey, req.releaseId ?? null));
+  const name = result.release?.name ?? "all issues";
+  const items = result.findings.filter((f) => f.category !== "data_gap");
+  const lines = [
+    "Release checklist generated by ReleaseIQ for " + req.projectKey + " / " + name + (req.mode === "demo" ? " (DEMO)" : "") + ".",
+    "Confidence " + result.score.score + "/100, risk " + result.score.risk + ".",
+    "",
+    ...(items.length ? items.map((f) => "[ ] (" + f.severity + ") " + f.recommendedResolution + " [" + f.title + "]") : ["[ ] No open findings; confirm release owner sign-off"]),
+    "[ ] Release owner sign-off",
+  ];
+  return { summary: ("ReleaseIQ checklist: " + req.projectKey + " " + name).slice(0, 250), body: lines.join("\n") };
+}
+
+async function findBySummary(projectKey: string, summary: string): Promise<{ key: string } | null> {
+  const phrase = summary.replace(/["\\]/g, " ").slice(0, 200);
+  const jql = 'project = "' + escapeJql(projectKey) + '" AND summary ~ "\\"' + escapeJql(phrase) + '\\"" ORDER BY created DESC';
+  const r = await jira<{ issues: { key: string; fields: { summary: string } }[] }>(route`/rest/api/3/search/jql?jql=${jql}&maxResults=20&fields=summary`);
+  if (!r.ok || !r.data) return null;
+  const hit = r.data.issues.find((i) => i.fields.summary.trim().toLowerCase() === summary.trim().toLowerCase());
+  return hit ? { key: hit.key } : null;
+}
+
+async function issueTypeName(projectKey: string, preferred: string[]): Promise<string> {
+  const proj = await jira<{ id: string }>(route`/rest/api/3/project/${projectKey}`);
+  if (proj.ok && proj.data?.id) {
+    const meta = await jira<{ issueTypes?: { name: string; subtask?: boolean }[] }>(route`/rest/api/3/issue/createmeta/${proj.data.id}/issuetypes`);
+    const names = (meta.data?.issueTypes ?? []).filter((t) => !t.subtask).map((t) => t.name);
+    for (const p of preferred) {
+      const hit = names.find((n) => n.toLowerCase() === p.toLowerCase());
+      if (hit) return hit;
+    }
+    if (names.length) return names[0];
+  }
+  return preferred[preferred.length - 1];
+}
+
+interface DemoRecord {
+  key: string;
+  summary: string;
+}
+
+async function demoRecords(projectKey: string): Promise<DemoRecord[]> {
+  return (await kvGet<DemoRecord[]>(safeKey("demo-actions", projectKey))) ?? [];
+}
+
+export async function previewAction(req: ActionRequest): Promise<ActionPreview> {
+  const warnings: string[] = [];
+  if (req.mode === "demo") warnings.push("Demo Workspace: this action will be simulated and will not change Jira.");
+  const fix = await releaseName(req);
+  const base = { type: req.type, duplicate: false, warnings };
+
+  if (req.type === "create_blocker" || req.type === "create_follow_up" || req.type === "generate_checklist") {
+    const summary =
+      req.type === "generate_checklist" ? (await checklist(req)).summary : req.type === "create_blocker" ? "Blocker: " + req.summary : (req.summary as string);
+    let dup: { key: string } | null = null;
+    if (req.mode === "connected") dup = await findBySummary(req.projectKey, summary);
+    else {
+      const recs = await demoRecords(req.projectKey);
+      const hit = recs.find((x) => x.summary.toLowerCase() === summary.toLowerCase());
+      dup = hit ? { key: hit.key } : null;
+      const demoIssue = demoSnapshot(req.projectKey, "__all__").issues.find((i) => i.summary.toLowerCase() === summary.toLowerCase());
+      if (demoIssue) dup = { key: demoIssue.key };
+    }
+    const kind = req.type === "create_blocker" ? "a blocker" : req.type === "generate_checklist" ? "a checklist task" : "a follow-up task";
+    const lines = ['Create ' + kind + ' in ' + req.projectKey + ': "' + summary + '"'];
+    if (fix) lines.push("Fix version: " + fix);
+    if (req.type === "create_blocker") lines.push("Priority: " + (req.priority ?? "High"));
+    if (req.issueKey) lines.push('Linked to ' + req.issueKey + ' with a "Relates" link');
+    return {
+      ...base,
+      title: req.type === "create_blocker" ? "Create Jira blocker" : req.type === "generate_checklist" ? "Generate release checklist" : "Create follow-up task",
+      summaryLines: lines,
+      duplicate: Boolean(dup),
+      duplicateDetail: dup ? "An issue with the same summary already exists: " + dup.key + "." : undefined,
+      existingUrl: dup ? dup.key : undefined,
+    };
+  }
+
+  const key = req.issueKey as string;
+  let issue = null;
+  if (req.mode === "connected") issue = await getIssue(key, await getSiteUrl());
+  else issue = DEMO_PROJECTS.flatMap((p) => demoSnapshot(p.key, "__all__").issues).find((i) => i.key === key) ?? null;
+  if (!issue) throw new ActionInputError("issue_not_found", key + " was not found in the demo dataset.");
+
+  if (req.type === "assign_issue") {
+    const dup = issue.assignee?.accountId === req.accountId;
+    const who = req.mode === "demo" ? (DEMO_USERS.find((u) => u.accountId === req.accountId)?.displayName ?? req.accountId) : req.accountId;
+    return {
+      ...base,
+      title: "Assign issue",
+      summaryLines: ['Assign ' + key + ' ("' + issue.summary + '") to ' + who, "Current assignee: " + (issue.assignee?.displayName ?? "Unassigned")],
+      duplicate: Boolean(dup),
+      duplicateDetail: dup ? key + " is already assigned to this person." : undefined,
+    };
+  }
+  if (req.type === "update_priority") {
+    const dup = (issue.priority ?? "").toLowerCase() === (req.priority ?? "").toLowerCase();
+    return {
+      ...base,
+      title: "Update priority",
+      summaryLines: ['Change priority of ' + key + ' ("' + issue.summary + '") from ' + (issue.priority ?? "none") + " to " + req.priority],
+      duplicate: dup,
+      duplicateDetail: dup ? key + " already has priority " + req.priority + "." : undefined,
+    };
+  }
+  let dup = false;
+  if (req.mode === "connected") {
+    const r = await jira<{ object?: { url?: string } }[]>(route`/rest/api/3/issue/${key}/remotelink`);
+    if (r.ok && Array.isArray(r.data)) dup = r.data.some((l) => l.object?.url === req.docUrl);
+    else warnings.push("Existing remote links could not be read; duplicate check may be incomplete.");
+  }
+  return {
+    ...base,
+    title: "Link documentation",
+    summaryLines: ['Add a web link on ' + key + ' ("' + issue.summary + '") to ' + (req.docTitle ?? req.docUrl), "URL: " + req.docUrl],
+    duplicate: dup,
+    duplicateDetail: dup ? key + " already links to this URL." : undefined,
+  };
+}
+
+function fail(code: string, detail: string): ActionResult {
+  return { ok: false, simulated: false, duplicate: false, message: detail, error: { code, detail } };
+}
+
+export async function executeAction(req: ActionRequest): Promise<ActionResult> {
+  if (!req.confirmed) return fail("confirmation_required", "This action needs your confirmation before anything is written.");
+  if (req.requestId) {
+    const prior = await kvGet<ActionResult>(safeKey("req", req.mode, req.requestId));
+    if (prior) return { ...prior, duplicate: true, message: "This request was already processed. " + prior.message };
+  }
+  const preview = await previewAction(req);
+  if (preview.duplicate) {
+    return { ok: true, simulated: req.mode === "demo", duplicate: true, message: preview.duplicateDetail ?? "Already done; nothing was changed.", createdKey: preview.existingUrl };
+  }
+
+  let result: ActionResult;
+  if (req.mode === "demo") {
+    const recs = await demoRecords(req.projectKey);
+    const key = "DEMO-" + (100 + recs.length + 1);
+    const creates = req.type === "create_blocker" || req.type === "create_follow_up" || req.type === "generate_checklist";
+    if (creates) {
+      const summary = req.type === "generate_checklist" ? (await checklist(req)).summary : req.type === "create_blocker" ? "Blocker: " + req.summary : (req.summary as string);
+      recs.push({ key, summary });
+      await kvSet(safeKey("demo-actions", req.projectKey), recs);
+    }
+    result = {
+      ok: true,
+      simulated: true,
+      duplicate: false,
+      message: creates
+        ? 'Simulated: ' + preview.title.toLowerCase() + ' "' + recs[recs.length - 1].summary + '" as ' + key + ". Nothing was written to Jira."
+        : "Simulated: " + preview.summaryLines[0] + ". Nothing was written to Jira.",
+      createdKey: creates ? key : req.issueKey,
+    };
+  } else {
+    result = await executeConnected(req);
+  }
+  if (req.requestId && result.ok) await kvSet(safeKey("req", req.mode, req.requestId), result);
+  return result;
+}
+
+async function executeConnected(req: ActionRequest): Promise<ActionResult> {
+  const siteUrl = await getSiteUrl();
+  const link = (k: string) => (siteUrl ? siteUrl + "/browse/" + k : undefined);
+  const fix = await releaseName(req);
+
+  if (req.type === "create_blocker" || req.type === "create_follow_up" || req.type === "generate_checklist") {
+    const cl = req.type === "generate_checklist" ? await checklist(req) : null;
+    const summary = cl ? cl.summary : req.type === "create_blocker" ? "Blocker: " + req.summary : (req.summary as string);
+    const body = cl ? cl.body : [req.description ?? "", "", "Created from ReleaseIQ Action Center."].join("\n").trim();
+    const typeName = await issueTypeName(req.projectKey, req.type === "create_blocker" ? ["Bug", "Task"] : ["Task"]);
+    const fields: Record<string, unknown> = {
+      project: { key: req.projectKey },
+      summary,
+      issuetype: { name: typeName },
+      description: adf(body),
+      labels: ["releaseiq"],
+    };
+    if (fix) fields.fixVersions = [{ name: fix }];
+    if (req.type === "create_blocker") fields.priority = { name: req.priority ?? "High" };
+    const r = await jira<{ key: string }>(route`/rest/api/3/issue`, { method: "POST", body: { fields } });
+    if (!r.ok || !r.data?.key) return fail("jira_create_failed", describeFailure("Jira", r));
+    const created = r.data.key;
+    let note = "";
+    if (req.issueKey && req.type !== "generate_checklist") {
+      const lr = await jira(route`/rest/api/3/issueLink`, {
+        method: "POST",
+        body: { type: { name: "Relates" }, inwardIssue: { key: created }, outwardIssue: { key: req.issueKey } },
+      });
+      if (!lr.ok) note = " The issue was created, but linking it to " + req.issueKey + " failed: " + describeFailure("Jira", lr);
+    }
+    return { ok: true, simulated: false, duplicate: false, message: "Created " + created + "." + note, createdKey: created, url: link(created) };
+  }
+
+  const key = req.issueKey as string;
+  if (req.type === "assign_issue") {
+    const r = await jira(route`/rest/api/3/issue/${key}/assignee`, { method: "PUT", body: { accountId: req.accountId } });
+    if (!r.ok) return fail("jira_assign_failed", describeFailure("Jira", r));
+    return { ok: true, simulated: false, duplicate: false, message: "Assigned " + key + ".", createdKey: key, url: link(key) };
+  }
+  if (req.type === "update_priority") {
+    const r = await jira(route`/rest/api/3/issue/${key}`, { method: "PUT", body: { fields: { priority: { name: req.priority } } } });
+    if (!r.ok) return fail("jira_priority_failed", describeFailure("Jira", r));
+    return { ok: true, simulated: false, duplicate: false, message: "Updated priority of " + key + " to " + req.priority + ".", createdKey: key, url: link(key) };
+  }
+  const r = await jira(route`/rest/api/3/issue/${key}/remotelink`, {
+    method: "POST",
+    body: { globalId: ("releaseiq=" + req.docUrl).slice(0, 255), object: { url: req.docUrl, title: req.docTitle ?? req.docUrl }, relationship: "documentation" },
+  });
+  if (!r.ok) return fail("jira_link_failed", describeFailure("Jira", r));
+  return { ok: true, simulated: false, duplicate: false, message: "Linked documentation on " + key + ".", createdKey: key, url: link(key) };
+}
+
+export async function assignableUsers(mode: "connected" | "demo", projectKey: string, query: string) {
+  if (mode === "demo") return DEMO_USERS.filter((u) => u.displayName.toLowerCase().includes(query.toLowerCase()));
+  const r = await jira<{ accountId: string; displayName: string; accountType?: string }[]>(
+    route`/rest/api/3/user/assignable/search?project=${projectKey}&query=${query}&maxResults=20`,
+  );
+  if (!r.ok || !Array.isArray(r.data)) throw new ActionInputError("users_failed", describeFailure("Jira", r));
+  return r.data.filter((u) => u.accountType !== "app").map((u) => ({ accountId: u.accountId, displayName: u.displayName }));
+}

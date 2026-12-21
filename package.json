@@ -1,0 +1,14 @@
+{
+  "name": "releaseiq",
+  "version": "0.1.0",
+  "description": "ReleaseIQ - Intelligence behind every release. Context-aware release intelligence for Atlassian.",
+  "license": "MIT",
+  "private": true,
+  "scripts": {
+    "build": "tsc -p tsconfig.json --noEmit && npm --prefix static/releaseiq run build",
+    "typecheck": "tsc -p tsconfig.json --noEmit && npm --prefix static/releaseiq run typecheck",
+    "test": "vitest run",
+    "lint": "eslint src tests"
+  },
+  "engines": { "node": ">=22" }
+}

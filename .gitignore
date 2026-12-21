@@ -1,0 +1,8 @@
+node_modules/
+static/releaseiq/dist/
+static/releaseiq/node_modules/
+.env
+.env.*
+*.log
+.forge/
+coverage/

@@ -1,0 +1,163 @@
+modules:
+  jira:globalPage:
+    - key: releaseiq-global-page
+      resource: frontend
+      resolver:
+        function: resolver
+      title: ReleaseIQ
+      layout: blank
+  rovo:agent:
+    - key: releaseiq-release-investigator
+      name: ReleaseIQ Release Investigator
+      description: Investigates whether a Jira release is genuinely ready to ship, using Jira issues, links, versions and Confluence requirements and decisions, and cites its evidence.
+      icon: resource:agent-assets;releaseiq-agent.svg
+      prompt: resource:agent-prompts;agent-prompt.txt
+      conversationStarters:
+        - Are we ready to ship this release?
+        - Find the five biggest risks in this project.
+        - Which requirements are not yet implemented?
+        - Identify unresolved decisions affecting this release.
+        - What should our engineering team fix first?
+        - Prepare an evidence-backed release report.
+      actions:
+        - assess-release-readiness
+        - find-top-release-risks
+        - list-unimplemented-requirements
+        - list-unresolved-decisions
+        - recommend-first-fixes
+        - prepare-release-report
+  action:
+    - key: assess-release-readiness
+      name: Assess release readiness
+      function: assessReleaseReadiness
+      actionVerb: GET
+      description: Assess whether a Jira release is ready to ship. Returns the release confidence score, risk class, score factors, and evidence-backed findings.
+      inputs:
+        projectKey:
+          title: Project key
+          type: string
+          required: false
+          description: The Jira project key, for example PAY. If omitted, the project of the current Jira context is used when available.
+        releaseName:
+          title: Release name
+          type: string
+          required: false
+          description: The name of the Jira release (fix version). If omitted, the next unreleased release is used.
+    - key: find-top-release-risks
+      name: Find top release risks
+      function: findTopReleaseRisks
+      actionVerb: GET
+      description: Find the five biggest release risks in a Jira project or release, with severity, explanation and evidence links.
+      inputs:
+        projectKey:
+          title: Project key
+          type: string
+          required: false
+          description: The Jira project key, for example PAY.
+        releaseName:
+          title: Release name
+          type: string
+          required: false
+          description: The name of the Jira release (fix version), if the user named one.
+    - key: list-unimplemented-requirements
+      name: List unimplemented requirements
+      function: listUnimplementedRequirements
+      actionVerb: GET
+      description: List Confluence requirements for a release that are not traced to completed Jira work, including requirements contradicted by Jira.
+      inputs:
+        projectKey:
+          title: Project key
+          type: string
+          required: false
+          description: The Jira project key, for example PAY.
+        releaseName:
+          title: Release name
+          type: string
+          required: false
+          description: The name of the Jira release (fix version), if the user named one.
+    - key: list-unresolved-decisions
+      name: List unresolved decisions
+      function: listUnresolvedDecisions
+      actionVerb: GET
+      description: Identify unresolved or unconfirmed decisions in Confluence decision pages and Jira decision items that affect a release.
+      inputs:
+        projectKey:
+          title: Project key
+          type: string
+          required: false
+          description: The Jira project key, for example PAY.
+        releaseName:
+          title: Release name
+          type: string
+          required: false
+          description: The name of the Jira release (fix version), if the user named one.
+    - key: recommend-first-fixes
+      name: Recommend first fixes
+      function: recommendFirstFixes
+      actionVerb: GET
+      description: Recommend what the engineering team should fix first before a release, based on the most severe evidence-backed findings.
+      inputs:
+        projectKey:
+          title: Project key
+          type: string
+          required: false
+          description: The Jira project key, for example PAY.
+        releaseName:
+          title: Release name
+          type: string
+          required: false
+          description: The name of the Jira release (fix version), if the user named one.
+    - key: prepare-release-report
+      name: Prepare release report
+      function: prepareReleaseReport
+      actionVerb: GET
+      description: Prepare an evidence-backed release readiness report with score factors, findings, evidence links and the sources that were checked.
+      inputs:
+        projectKey:
+          title: Project key
+          type: string
+          required: false
+          description: The Jira project key, for example PAY.
+        releaseName:
+          title: Release name
+          type: string
+          required: false
+          description: The name of the Jira release (fix version), if the user named one.
+  function:
+    - key: resolver
+      handler: index.handler
+    - key: assessReleaseReadiness
+      handler: index.assessReleaseReadiness
+    - key: findTopReleaseRisks
+      handler: index.findTopReleaseRisks
+    - key: listUnimplementedRequirements
+      handler: index.listUnimplementedRequirements
+    - key: listUnresolvedDecisions
+      handler: index.listUnresolvedDecisions
+    - key: recommendFirstFixes
+      handler: index.recommendFirstFixes
+    - key: prepareReleaseReport
+      handler: index.prepareReleaseReport
+resources:
+  - key: frontend
+    path: static/releaseiq/dist
+  - key: agent-prompts
+    path: resources/agent
+  - key: agent-assets
+    path: resources/agent
+permissions:
+  scopes:
+    - read:jira-work
+    - write:jira-work
+    - read:jira-user
+    - search:confluence
+    - read:page:confluence
+    - storage:app
+app:
+  runtime:
+    name: nodejs24.x
+  compatibility:
+    jira:
+      required: true
+    confluence:
+      required: false
