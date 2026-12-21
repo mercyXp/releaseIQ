@@ -61,7 +61,7 @@ modules:
           description: The name of the Jira release (fix version), if the user named one.
     - key: list-unimplemented-requirements
       name: List unimplemented requirements
-      function: listUnimplementedRequirements
+      function: listMissingRequirements
       actionVerb: GET
       description: List Confluence requirements for a release that are not traced to completed Jira work, including requirements contradicted by Jira.
       inputs:
@@ -130,7 +130,7 @@ modules:
       handler: index.assessReleaseReadiness
     - key: findTopReleaseRisks
       handler: index.findTopReleaseRisks
-    - key: listUnimplementedRequirements
+    - key: listMissingRequirements
       handler: index.listUnimplementedRequirements
     - key: listUnresolvedDecisions
       handler: index.listUnresolvedDecisions
